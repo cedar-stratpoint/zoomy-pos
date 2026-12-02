@@ -12,6 +12,16 @@ Dates are local working dates (GMT+8). Newest first.
 
 ---
 
+## 2026-12-02 — No Vercel preview builds for release branches — `chore(vercel)`
+
+`vercel.json` on `main` now sets `git.deploymentEnabled: { "release/**": false }`,
+the same rule the Coop dashboard got the same day (Cloud Cost Audit, fix 1).
+Pushing a `release/*` branch no longer starts a Vercel build; `main` still builds
+and ships production, and every other branch builds as before. POS rarely uses
+`release/*` (promotions go through `hotfix/` or `promote/` branches), so this is
+for consistency more than savings. Release PRs into `main` lose their Vercel
+preview check: run `npm run build:web` on the branch first.
+
 ## 2026-11-05 — Stock emails no longer leak across tenants — `fix(notifications)`
 
 A Goldline/Nichido user (Justin Velez) received the Zoomy "Stock digest" email.
