@@ -12,6 +12,15 @@ Dates are local working dates (GMT+8). Newest first.
 
 ---
 
+## 2026-12-03 — POS builds and deploys from GitLab, not GitHub — `ci`
+
+GitHub is being retired. Until now every POS push deployed twice: Vercel's GitHub integration built our team's `zoomy-pos` project (Product Strategy, Pro; billed build time), and `.github/workflows/deploy.yml` deployed a co-worker's personal Vercel project (which owns `zoomy-pos-staging.vercel.app`). Owner decision: keep our team project only, and deploy only `main` and `staging`.
+- **`.gitlab-ci.yml`**: every push runs `quality` (typecheck + tests). `staging` deploys a preview aliased to **https://zoomy-pos-cedar-staging.vercel.app** (new fixed staging URL; the old `zoomy-pos-staging` alias belongs to the co-worker's account). `main` deploys production at **https://zoomy-pos-cyan.vercel.app**. Builds run on Lance's Mac (`lance-macbook-stratty`) and upload `.vercel/output` only (`vercel deploy --prebuilt`), so Vercel bills no build time. A smoke check confirms the URL serves the bundle just built.
+- **`vercel.json`**: `"git": { "deploymentEnabled": false }`, so Vercel no longer builds POS from GitHub pushes.
+- **`.github/workflows/deploy.yml` removed**: the co-worker's project stops updating. `ci.yml` stays until GitHub goes.
+- Checked on the Mac (Node 22): typecheck, 486 tests and `npm run build:web` (37 s) pass.
+- **Needs in GitLab** (Settings > CI/CD): variables `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` (masked, protected); `main` and `staging` protected; the `lance-macbook-stratty` runner enabled for this project.
+
 ## 2026-11-19 — Coop Supabase moves to the Pro projects (in progress) — `fix(alerts)`
 
 The shared Coop Supabase is moving to new Pro-plan projects: Staging
