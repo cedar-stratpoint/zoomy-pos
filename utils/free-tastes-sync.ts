@@ -52,6 +52,8 @@ export async function pushFreeTaste(
     device_id: row.device_id ?? 'pos',
   };
   if (row.opened_at) p.opened_at = row.opened_at;
+  // Per-event stock: deduct the pool of the event it was opened at.
+  if (row.event_id) p.event_id = row.event_id;
 
   try {
     const { data, error } = await sb.rpc('record_free_taste', { p });

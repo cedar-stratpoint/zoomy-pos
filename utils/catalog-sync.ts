@@ -138,9 +138,9 @@ async function fetchRemoteCatalog(): Promise<RemoteCatalogRow[]> {
   if (!sb) return [];
   // Both reads are paged by their PK so PostgREST's 1000-row cap can't silently
   // truncate the catalog (pos_products) or the on-hand counts (pos_inventory_event).
-  // The POS sells from the Event location, so its on-hand tile count comes from the
-  // event-scoped view (not the global pos_inventory sum, which also counts Office
-  // back-stock). Identical numbers today; diverges once Office holds stock.
+  // products.stock is all events together (pos_inventory_event, the total of every
+  // event's own pool since per-event stock); each place's own count is pulled
+  // separately into location_stock below (pullCatalog).
   const [productsRes, inventoryRes] = await Promise.all([
     fetchAllPaged<RemoteProductRow>((from, to) =>
       sb.from('pos_products').select('product_id, name, active, product_line, category, subcategory, emoji, pos_prices(price)').order('product_id', {ascending: true}).range(from, to)),
@@ -215,6 +215,22 @@ export async function pullCatalog(): Promise<{updated: number} | null> {
     });
   } catch {
     // ignore
+  }
+
+  // Per-event stock: each place's own count (Office + every event pool), so the
+  // tiles can show the picked event's stock offline. Best-effort: a failed read
+  // keeps the previous cache; the tiles fall back to all events together.
+  try {
+    const rows = await fetchAllPaged<{product_id: string; location: string; stock: number | null}>((from, to) =>
+      sb.from('pos_inventory_by_location').select('product_id, location, stock')
+        .order('product_id', {ascending: true}).order('location', {ascending: true}).range(from, to));
+    if (rows.ok) {
+      const {replaceLocationStock} = await import('../db/location-stock');
+      await replaceLocationStock(rows.rows.map((r) => ({sku: r.product_id, location: r.location, stock: Number(r.stock ?? 0)})));
+      updated += 1; // the tiles re-read so a switched or refilled event shows at once
+    }
+  } catch {
+    // keep the cached per-place counts
   }
 
   if (updated > 0) for (const fn of listeners) fn();

@@ -348,6 +348,27 @@ export async function initSchema(): Promise<void> {
     `ALTER TABLE pos_events ADD COLUMN closing_cash REAL`
   ).catch(() => {});
 
+  // Per-event stock (Dec 6): every event has its own stock pool on Coop
+  // (location 'event-<event_id>'), Office is the back room and sells on days with
+  // no event. location_stock caches Coop's count per (SKU, place) from
+  // pos_inventory_by_location, so the tiles show the picked event's own stock
+  // offline. Empty until the first pull against a per-event database; while it is
+  // empty the tiles fall back to products.stock (all events together).
+  await db.execAsync(`
+    CREATE TABLE IF NOT EXISTS location_stock (
+      sku TEXT NOT NULL,
+      location TEXT NOT NULL,
+      stock INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (sku, location)
+    );
+  `);
+  // The event a free taste was opened at, so record_free_taste deducts that
+  // event's pool (null = no event: Coop uses the only running event, else Office).
+  await db.runAsync(
+    `ALTER TABLE free_tastes ADD COLUMN event_id TEXT`
+  ).catch(() => {});
+
+
   // One-time backfill so the first drain doesn't flag the entire history as
   // "pending". Gated by a settings marker so it runs at most once.
   //  - remarks_synced_at: seed to created_at for every existing row (nothing to

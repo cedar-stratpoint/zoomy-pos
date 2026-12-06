@@ -56,6 +56,19 @@ the **Pro Staging** branch `aufeohbqrxpvylfdvsps` only (recorded as migration
   kept for history. The stock-alert trigger is paused during the cutover so its
   bookkeeping rows send no emails.
 
+**POS app (same day).** The tiles count the place this device sells from: the
+picked event's own pool, or Office on a day with no event (the idle badge now
+reads "Office stock · Set up event"). While two events wait for a pick, the tiles
+show all events together. Catalog sync also pulls `pos_inventory_by_location`
+into a new local `location_stock` table, so switching events works offline; a
+pull from a database without event pools clears it and the tiles fall back to
+the total. Sales, prizes and free tastes adjust that place locally, prizes on a
+past sale use that sale's place, and free tastes now record and send their
+`event_id`. Edit-sale stays online-only; the server moves the units and the
+catalog re-pulls after the save. Checked on Pro Staging with two overlapping
+TEST events: a product with stock at one event and none at the other reads
+in stock at the first and "No Stock" at the second.
+
 **Decisions (owner, Dec 5 to 6).** Every event always gets its own pool; Event
 in Inventory is their total. An event has ended when it is closed or past its end
 date (Manila). Leftovers wait for a person (Return to Office / Move to event).

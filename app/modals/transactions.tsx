@@ -29,6 +29,7 @@ import {
 } from '../../db/order-prizes';
 import { pushOrderPrize, voidOrderPrize } from '../../utils/order-prizes-sync';
 import { pullCatalog } from '../../utils/catalog-sync';
+import { stockPlaceForSale } from '../../db/location-stock';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import * as Crypto from 'expo-crypto';
 import { useToast } from '../../components/Toast';
@@ -702,7 +703,7 @@ export default function TransactionsModal() {
     setPrizeQty(1);
     setPrizeNote('');
     setPrizeSearch('');
-    await reloadPrizes(selected.client_uuid);
+    await reloadPrizes(selected.client_uuid, selected.event_id);
     setEditOpening(false);
     setEditingTx(selected);
   }
@@ -710,10 +711,12 @@ export default function TransactionsModal() {
   // Refresh the editing order's prize list and the Event on-hand cache together,
   // so the list, the in-stock picker, and the qty cap all reflect the latest
   // deductions after an add or a remove.
-  const reloadPrizes = useCallback(async (orderClientUuid: string) => {
+  // Per-event stock: a prize comes out of the same place as its sale (that sale's
+  // event pool, or Office), so the picker counts that place.
+  const reloadPrizes = useCallback(async (orderClientUuid: string, saleEventId?: string | null) => {
     const [rows, prods, allPrizeUuids] = await Promise.all([
       getOrderPrizesByOrder(orderClientUuid),
-      getActiveProducts(),
+      getActiveProducts(stockPlaceForSale(saleEventId)),
       getOrderClientUuidsWithPrizes().catch(() => [] as string[]),
     ]);
     setOrderPrizes(rows);
@@ -781,12 +784,12 @@ export default function TransactionsModal() {
         deviceId: row.device_id,
         wonAt: row.won_at,
       });
-      await decrementStock([{ productId: product.id, quantity: qty }]);
+      await decrementStock([{ productId: product.id, quantity: qty }], stockPlaceForSale(editingTx.event_id));
       await refreshPendingCount();
       setPrizeProduct(null);
       setPrizeQty(1);
       setPrizeNote('');
-      await reloadPrizes(editingTx.client_uuid);
+      await reloadPrizes(editingTx.client_uuid, editingTx.event_id);
       showToast({
         variant: 'success',
         title: 'Prize added',
@@ -799,7 +802,7 @@ export default function TransactionsModal() {
       pushOrderPrize(row).then((res) => {
         if (res.ok) {
           markOrderPrizeSynced(row.client_uuid)
-            .then(() => { if (editingTx.client_uuid) reloadPrizes(editingTx.client_uuid).catch(() => {}); })
+            .then(() => { if (editingTx.client_uuid) reloadPrizes(editingTx.client_uuid, editingTx.event_id).catch(() => {}); })
             .catch(() => {});
         }
         refreshPendingCount().catch(() => {});
@@ -853,10 +856,10 @@ export default function TransactionsModal() {
       // Skip the restock when the prize was already voided elsewhere (Coop already
       // restored the lots at the first void); a second increment would over-restore.
       if (fresh.product_local_id != null && !voidedIdempotent) {
-        await incrementStock([{ productId: fresh.product_local_id, quantity: fresh.qty }]);
+        await incrementStock([{ productId: fresh.product_local_id, quantity: fresh.qty }], stockPlaceForSale(editingTx.event_id));
       }
       await refreshPendingCount();
-      await reloadPrizes(editingTx.client_uuid);
+      await reloadPrizes(editingTx.client_uuid, editingTx.event_id);
       showToast({
         variant: 'success',
         title: 'Prize removed',
@@ -1467,7 +1470,7 @@ export default function TransactionsModal() {
                 </Text>
                 <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
               </TouchableOpacity>
-              {prizeProduct && <Text style={styles.prizeOnHand}>{prizeProduct.stock} on hand at the Event</Text>}
+              {prizeProduct && <Text style={styles.prizeOnHand}>{prizeProduct.stock} on hand {editingTx?.event_id ? 'at this event' : 'at Office'}</Text>}
               <View style={styles.prizeControlRow}>
                 <View style={styles.prizeStepper}>
                   <TouchableOpacity
