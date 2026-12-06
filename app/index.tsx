@@ -34,6 +34,7 @@ import {
 import { getActivePickBundles, SavedBundle } from '../db/saved-bundles';
 import { insertTransaction, markTransactionSynced, type PaymentMethod, type PetType } from '../db/transactions';
 import { resolveActiveEvent, type ActiveEventState } from '../db/events';
+import { stockPlaceFor, stockPlaceForSale } from '../db/location-stock';
 import { refreshPendingCount } from '../utils/outbox';
 import { quickMethodMeta, DEFAULT_ENABLED_PAYMENT_METHODS } from '../constants/payment';
 import { getEnabledPaymentMethods, getConfirmOnPay } from '../db/settings';
@@ -167,8 +168,11 @@ export default function POSScreen() {
   }, []);
 
   const loadCatalog = useCallback(async () => {
+    // Per-event stock: the tiles count the place this device sells from (the
+    // picked event's own pool, or Office on a day with no event).
+    const place = await resolveActiveEvent().then(stockPlaceFor).catch(() => null);
     const [prods, grps, deals] = await Promise.all([
-      getActiveProducts(),
+      getActiveProducts(place),
       getCategoriesWithSubcategories(),
       getActivePickBundles(),
     ]);
@@ -500,7 +504,7 @@ export default function POSScreen() {
       await decrementStock([
         ...saleItems.map((i) => ({ productId: i.productId, quantity: i.quantity })),
         ...prizeRows.map((pr) => ({ productId: pr.productLocalId, quantity: pr.qty })),
-      ]);
+      ], stockPlaceForSale(eventId));
       await loadCatalog();
       clearCart();
       setCustomerHandle('');

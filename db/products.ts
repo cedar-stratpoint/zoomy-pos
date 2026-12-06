@@ -1,4 +1,5 @@
 import { getDatabase } from './database';
+import { adjustPlaceStock, hasLocationStock } from './location-stock';
 
 export type Product = {
   id: number;
@@ -13,7 +14,9 @@ export type Product = {
   created_at: string;
   /** The Coop-side pos_products.product_id (SKU Code), once catalog sync assigns one. */
   sku: string | null;
-  /** Cached Coop stock (pos_inventory), refreshed on every catalog pull. 0 until synced. */
+  /** Cached Coop stock, refreshed on every catalog pull. 0 until synced. With a
+   *  place passed to getActiveProducts it is that place's own count (the picked
+   *  event or Office); otherwise all events together. */
   stock: number;
 };
 
@@ -32,8 +35,24 @@ export type ProductVariant = {
   created_at: string;
 };
 
-export async function getActiveProducts(): Promise<Product[]> {
+const PRODUCT_COLUMNS =
+  'p.id, p.name, p.price, p.emoji, p.image_uri, p.has_variants, p.category, p.subcategory, p.is_active, p.created_at, p.sku';
+
+/**
+ * Active products for the tiles. Pass the place the POS sells from (per-event
+ * stock: 'event-<id>' or 'office', see db/location-stock.ts) to get that place's
+ * own count; omit it, or before the first per-event pull, for all events together.
+ */
+export async function getActiveProducts(place?: string | null): Promise<Product[]> {
   const db = await getDatabase();
+  if (place && (await hasLocationStock())) {
+    return db.getAllAsync<Product>(
+      `SELECT ${PRODUCT_COLUMNS}, COALESCE(ls.stock, 0) AS stock
+         FROM products p LEFT JOIN location_stock ls ON ls.sku = p.sku AND ls.location = ?
+        WHERE p.is_active = 1 ORDER BY p.name ASC`,
+      [place]
+    );
+  }
   return db.getAllAsync<Product>(
     'SELECT * FROM products WHERE is_active = 1 ORDER BY name ASC'
   );
@@ -287,16 +306,20 @@ export async function applyCatalogUpdate(u: {
  * an oversold local cache is exactly what should show "Oversold" on the tile.
  * A later catalog pull always overwrites this with Coop's authoritative count.
  */
-export async function decrementStock(items: { productId: number; quantity: number }[]): Promise<void> {
+export async function decrementStock(items: { productId: number; quantity: number }[], place?: string): Promise<void> {
   if (items.length === 0) return;
   const db = await getDatabase();
   const totals = new Map<number, number>();
   for (const item of items) {
     totals.set(item.productId, (totals.get(item.productId) ?? 0) + item.quantity);
   }
-  for (const [productId, qty] of totals) {
-    await db.runAsync('UPDATE products SET stock = stock - ? WHERE id = ?', [qty, productId]);
+  // products.stock is all events together: an Office sale doesn't touch it.
+  if (!place || place.startsWith('event-')) {
+    for (const [productId, qty] of totals) {
+      await db.runAsync('UPDATE products SET stock = stock - ? WHERE id = ?', [qty, productId]);
+    }
   }
+  if (place) await adjustPlaceStock(place, [...totals].map(([productId, qty]) => ({ productId, delta: -qty })));
 }
 
 /**
@@ -307,16 +330,19 @@ export async function decrementStock(items: { productId: number; quantity: numbe
  * Coop's authoritative count once it lands). Mirrors decrementStock's product-id
  * shape and same-product summing.
  */
-export async function incrementStock(items: { productId: number; quantity: number }[]): Promise<void> {
+export async function incrementStock(items: { productId: number; quantity: number }[], place?: string): Promise<void> {
   if (items.length === 0) return;
   const db = await getDatabase();
   const totals = new Map<number, number>();
   for (const item of items) {
     totals.set(item.productId, (totals.get(item.productId) ?? 0) + item.quantity);
   }
-  for (const [productId, qty] of totals) {
-    await db.runAsync('UPDATE products SET stock = stock + ? WHERE id = ?', [qty, productId]);
+  if (!place || place.startsWith('event-')) {
+    for (const [productId, qty] of totals) {
+      await db.runAsync('UPDATE products SET stock = stock + ? WHERE id = ?', [qty, productId]);
+    }
   }
+  if (place) await adjustPlaceStock(place, [...totals].map(([productId, qty]) => ({ productId, delta: qty })));
 }
 
 export async function getVariantByProductIdAndName(

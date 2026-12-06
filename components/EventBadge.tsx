@@ -58,10 +58,10 @@ export function EventBadge({ event, mustPick = false, switchable = false, onPres
         onPress={onPress}
         activeOpacity={PRESS_OPACITY}
         accessibilityRole="button"
-        accessibilityLabel="No event today. Tap to set up or schedule an event."
+        accessibilityLabel="No event today, so the tiles count Office stock. Tap to set up or schedule an event."
       >
         <Text style={styles.cal}>🗓️</Text>
-        <Text style={styles.idleLabel} numberOfLines={1}>Set up event</Text>
+        <Text style={styles.idleLabel} numberOfLines={1}>Office stock · Set up event</Text>
         <HitArea fullWidth />
       </TouchableOpacity>
     );

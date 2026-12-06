@@ -7,6 +7,7 @@ import { useToast } from './Toast';
 import { useDemoGuard } from './tour/useDemoGuard';
 import { TourTarget } from './tour/TourTarget';
 import { decrementStock, type Product } from '../db/products';
+import { currentStockPlace } from '../db/location-stock';
 import { insertFreeTaste, markFreeTasteSynced, type FreeTaste } from '../db/free-tastes';
 import { pushFreeTaste } from '../utils/free-tastes-sync';
 import { refreshPendingCount } from '../utils/outbox';
@@ -67,7 +68,7 @@ export function FreeTasteQuickSheet({ product, onClose }: { product: Product | n
         deviceId: row.device_id,
         openedAt: row.opened_at,
       });
-      await decrementStock([{ productId: p.id, quantity: qty }]);
+      await decrementStock([{ productId: p.id, quantity: qty }], (await currentStockPlace()) ?? undefined);
       await refreshPendingCount();
       showToast({
         variant: 'success',

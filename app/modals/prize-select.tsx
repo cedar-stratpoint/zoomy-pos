@@ -10,6 +10,7 @@ import { useToast } from '../../components/Toast';
 import { CategoryTabs } from '../../components/CategoryTabs';
 import { SubcategoryFilter } from '../../components/SubcategoryFilter';
 import { getActiveProducts, getCategoriesWithSubcategories, type Product, type CategoryGroup } from '../../db/products';
+import { currentStockPlace } from '../../db/location-stock';
 import {
   filterProducts, subcategoriesFor, defaultSelectionFor, initialSelection,
 } from '../../utils/catalog-filter';
@@ -38,7 +39,7 @@ export default function PrizeSelectModal() {
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      Promise.all([getActiveProducts(), getCategoriesWithSubcategories()]).then(([prods, grps]) => {
+      currentStockPlace().then((place) => Promise.all([getActiveProducts(place), getCategoriesWithSubcategories()])).then(([prods, grps]) => {
         if (cancelled) return;
         setProducts(prods);
         setGroups(grps);
