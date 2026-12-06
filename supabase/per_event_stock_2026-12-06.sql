@@ -754,8 +754,8 @@ $function$;
 -- ---------------------------------------------------------------------------
 -- 4. Free tastes and prizes
 -- ---------------------------------------------------------------------------
--- Free taste: its event_id when the POS sends one, else the only event running
--- on the day it was opened, else Office.
+-- Free taste: its event_id when the POS sends one, Office when Coop says so
+-- (location 'office'), else the only event running on the day it was opened, else Office.
 create or replace function public.record_free_taste(p jsonb)
  returns jsonb
  language plpgsql
@@ -796,6 +796,8 @@ begin
 
   if v_event_id is not null and exists (select 1 from pos_events where event_id = v_event_id) then
     v_loc := pos_event_location(v_event_id);
+  elsif p->>'location' = 'office' then
+    v_loc := 'office'; -- logged from Coop with Office picked
   else
     v_loc := coalesce(pos_running_event_location((v_opened_at at time zone 'Asia/Manila')::date), 'office');
   end if;
