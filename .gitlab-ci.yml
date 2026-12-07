@@ -1,0 +1,117 @@
+# Tests and deploys ZoomyPOS from GitLab (GitHub is being retired).
+#
+# Vercel project: zoomy-pos in the Product Strategy Stratpoint team (Pro). Vercel's own git deploys are off
+# (vercel.json "git.deploymentEnabled": false): the runner builds and Vercel only receives .vercel/output, so
+# Vercel bills no build time. Only two branches deploy:
+#   main    -> Production, https://zoomy-pos-cyan.vercel.app
+#   staging -> Preview, aliased to the fixed https://zoomy-pos-cedar-staging.vercel.app
+# Every other branch runs typecheck + tests only.
+#
+# Setup (GitLab project, Settings > CI/CD > Variables, masked + protected): VERCEL_TOKEN (Product Strategy team),
+# VERCEL_ORG_ID, VERCEL_PROJECT_ID, GCHAT_WEBHOOK_URL (optional). Protect main and staging so the token reaches them.
+# Jobs run on Lance's Mac (tag lance-macbook-stratty), a macOS shell runner (image: is ignored). POS is a static web
+# export with no server functions, so nothing platform-specific ships. Re-run a missed deploy with Build > Pipelines.
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE =~ /^(push|web)$/'
+
+stages:
+  - test
+  - deploy
+
+default:
+  tags:
+    - lance-macbook-stratty
+
+quality:
+  stage: test
+  timeout: 20 minutes
+  script:
+    - npm ci --no-fund --no-audit
+    - npm run typecheck
+    - npm test -- --ci
+
+.vercel_deploy:
+  stage: deploy
+  resource_group: vercel-$CI_COMMIT_BRANCH # one deploy per branch at a time; newer pushes wait
+  timeout: 30 minutes
+  variables:
+    VERCEL_CLI_VERSION: '65.12.1'
+  before_script:
+    - |
+      if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
+        echo "VERCEL_TOKEN, VERCEL_ORG_ID or VERCEL_PROJECT_ID is not set (or the branch is not protected)"; exit 1
+      fi
+    - npm install -g --no-fund --no-audit "vercel@${VERCEL_CLI_VERSION}"
+    # The runner checks out a detached HEAD; give the deploy a real branch name for its git metadata.
+    - git checkout -B "$CI_COMMIT_BRANCH"
+    # Drop the runner's credential-bearing remote so it never lands in the deployment's git metadata.
+    - git remote set-url origin "${CI_PROJECT_URL}.git"
+  script:
+    - |
+      set -eu
+      rm -rf .vercel/output
+      npm ci --no-fund --no-audit
+      # VERCEL_ENV is the environment vercel pull reads (pull has no --prod); DEPLOY_ARGS is the build and
+      # deploy target. The build runs vercel.json's buildCommand (npm run build:web: Expo export + PWA patch).
+      vercel pull --yes --environment="$VERCEL_ENV" --token "$VERCEL_TOKEN"
+      vercel build --yes $DEPLOY_ARGS --token "$VERCEL_TOKEN"
+      url=$(vercel deploy --prebuilt $DEPLOY_ARGS --yes --token "$VERCEL_TOKEN")
+      echo "Deployed $url"
+      if [ -n "${ALIAS:-}" ]; then
+        vercel alias set "$url" "$ALIAS" --token "$VERCEL_TOKEN"
+      fi
+    # Smoke check: the public URL serves THIS build (its index.html loads the entry bundle we just built).
+    - |
+      set -eu
+      entry=$(grep -oE '/_expo/static/js/web/entry-[a-f0-9]+\.js' .vercel/output/static/index.html | head -1)
+      [ -n "$entry" ] || { echo "No entry bundle found in the build output"; exit 1; }
+      for i in 1 2 3 4 5 6; do
+        if curl -fsS "$SITE_URL/" | grep -q "$entry"; then echo "$SITE_URL serves $entry"; exit 0; fi
+        echo "$SITE_URL not serving this build yet ($i/6), retrying in 10s"; sleep 10
+      done
+      echo "Smoke check failed: $SITE_URL does not serve $entry"; exit 1
+  after_script:
+    # vercel pull writes the environment's variables to .vercel/; don't leave them on the runner's disk.
+    - rm -rf .vercel
+    # Google Chat notice on success or failure. Skipped when GCHAT_WEBHOOK_URL is not set.
+    - |
+      if [ -z "${GCHAT_WEBHOOK_URL:-}" ]; then echo "GCHAT_WEBHOOK_URL not set; skipping"; exit 0; fi
+      export SUBJECT="$(git log -1 --format=%s "$CI_COMMIT_SHA" 2>/dev/null || echo "$CI_COMMIT_TITLE")"
+      node -e '
+        const e = process.env, sha = e.CI_COMMIT_SHA.slice(0, 7);
+        const text = e.CI_JOB_STATUS === "success"
+          ? `🚀 *POS deployed to ${e.ENV_LABEL}* ${e.CI_PROJECT_PATH}\n${e.SUBJECT} (\`${sha}\`)\n<${e.SITE_URL}|Open the app> · <${e.CI_PIPELINE_URL}|Pipeline>`
+          : `⚠️ *POS deploy to ${e.ENV_LABEL} failed* ${e.CI_PROJECT_PATH}\n${e.SUBJECT} (\`${sha}\`)\n<${e.CI_JOB_URL}|Job log>`;
+        process.stdout.write(JSON.stringify({ text }));
+      ' | curl -sS --fail-with-body -X POST -H "Content-Type: application/json; charset=UTF-8" -d @- "$GCHAT_WEBHOOK_URL" || true
+
+deploy:staging:
+  extends: .vercel_deploy
+  needs: [quality]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "staging"'
+  variables:
+    VERCEL_ENV: preview
+    DEPLOY_ARGS: ''
+    ALIAS: zoomy-pos-cedar-staging.vercel.app
+    SITE_URL: https://zoomy-pos-cedar-staging.vercel.app
+    ENV_LABEL: Staging
+  environment:
+    name: staging
+    url: https://zoomy-pos-cedar-staging.vercel.app
+
+deploy:production:
+  extends: .vercel_deploy
+  needs: [quality]
+  rules:
+    - if: '$CI_COMMIT_BRANCH == "main"'
+  variables:
+    VERCEL_ENV: production
+    DEPLOY_ARGS: --prod
+    SITE_URL: https://zoomy-pos-cyan.vercel.app
+    ENV_LABEL: Production
+  environment:
+    name: production
+    url: https://zoomy-pos-cyan.vercel.app
