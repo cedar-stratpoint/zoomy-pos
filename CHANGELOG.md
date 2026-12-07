@@ -12,6 +12,11 @@ Dates are local working dates (GMT+8). Newest first.
 
 ---
 
+## 2026-12-07 — Web builds clear the bundler cache — `build`
+
+After the Supabase settings were fixed, the second GitLab staging deploy (job 204084) still shipped the same bundle (`entry-2c660e8d…`) with no Supabase URL. Expo inlines `EXPO_PUBLIC_*` when Metro transforms a file, and Metro keeps its transform cache in the runner's temp folder between jobs, so the Mac reused the first build's output, made without the URL. GitHub's runners started clean every time, which is why this never showed before.
+- **`build:web`** now runs `expo export --platform web --clear`, so every web build reads the current environment. It costs nothing on a clean machine and a little time on the Mac.
+
 ## 2026-12-07 — GitLab deploys stop if the Supabase settings are missing — `ci`
 
 The first GitLab staging deploy (job 204070) went live with sync off: the bundle had no Supabase URL. `EXPO_PUBLIC_SUPABASE_URL` was saved in Vercel as a **Sensitive** variable, and Sensitive values are write-only, so `vercel pull` returns them empty (Vercel's own builds could read them; a runner build cannot). Expo inlines `EXPO_PUBLIC_*` at build time, and `lib/supabase.ts` quietly turns sync off when either is missing, so nothing failed.
