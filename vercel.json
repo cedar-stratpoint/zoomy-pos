@@ -13,5 +13,5 @@
   "rewrites": [
     { "source": "/((?!_next|favicon|assets|static).*)", "destination": "/index.html" }
   ],
-  "git": { "deploymentEnabled": { "release/**": false } }
+  "git": { "deploymentEnabled": false }
 }

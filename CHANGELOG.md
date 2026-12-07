@@ -12,6 +12,26 @@ Dates are local working dates (GMT+8). Newest first.
 
 ---
 
+## 2026-12-07 — Web builds clear the bundler cache — `build`
+
+After the Supabase settings were fixed, the second GitLab staging deploy (job 204084) still shipped the same bundle (`entry-2c660e8d…`) with no Supabase URL. Expo inlines `EXPO_PUBLIC_*` when Metro transforms a file, and Metro keeps its transform cache in the runner's temp folder between jobs, so the Mac reused the first build's output, made without the URL. GitHub's runners started clean every time, which is why this never showed before.
+- **`build:web`** now runs `expo export --platform web --clear`, so every web build reads the current environment. It costs nothing on a clean machine and a little time on the Mac.
+
+## 2026-12-07 — GitLab deploys stop if the Supabase settings are missing — `ci`
+
+The first GitLab staging deploy (job 204070) went live with sync off: the bundle had no Supabase URL. `EXPO_PUBLIC_SUPABASE_URL` was saved in Vercel as a **Sensitive** variable, and Sensitive values are write-only, so `vercel pull` returns them empty (Vercel's own builds could read them; a runner build cannot). Expo inlines `EXPO_PUBLIC_*` at build time, and `lib/supabase.ts` quietly turns sync off when either is missing, so nothing failed.
+- **`.gitlab-ci.yml`**: after `vercel pull`, the deploy fails unless `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` both have a value. A production build can no longer ship with sync off.
+- **Vercel (zoomy-pos, Preview and Production)**: `EXPO_PUBLIC_SUPABASE_URL` re-added as a normal variable. The URL is not a secret: it ships in every POS bundle.
+
+## 2026-12-07 — POS builds and deploys from GitLab, not GitHub — `ci`
+
+GitHub is being retired. Until now every POS push deployed twice: Vercel's GitHub integration built our team's `zoomy-pos` project (Product Strategy, Pro; billed build time), and `.github/workflows/deploy.yml` deployed a co-worker's personal Vercel project (which owns `zoomy-pos-staging.vercel.app`). Owner decision: keep our team project only, and deploy only `main` and `staging`.
+- **`.gitlab-ci.yml`**: every push runs `quality` (typecheck + tests). `staging` deploys a preview aliased to **https://zoomy-pos-cedar-staging.vercel.app** (new fixed staging URL; the old `zoomy-pos-staging` alias belongs to the co-worker's account). `main` deploys production at **https://zoomy-pos-cyan.vercel.app**. Builds run on Lance's Mac (`lance-macbook-stratty`) and upload `.vercel/output` only (`vercel deploy --prebuilt`), so Vercel bills no build time. A smoke check confirms the URL serves the bundle just built.
+- **`vercel.json`**: `"git": { "deploymentEnabled": false }`, so Vercel no longer builds POS from GitHub pushes.
+- **`.github/workflows/deploy.yml` removed**: the co-worker's project stops updating. `ci.yml` stays until GitHub goes.
+- Checked on the Mac (Node 22): typecheck, 486 tests and `npm run build:web` (37 s) pass.
+- **GitLab set up Dec 7** (Settings > CI/CD): variables `VERCEL_TOKEN` (masked), `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`, all protected; `main` and `staging` protected; runner #8105 (`lance-macbook-stratty`) enabled for this project.
+
 ## 2026-12-02 — No Vercel preview builds for release branches — `chore(vercel)`
 
 `vercel.json` on `main` now sets `git.deploymentEnabled: { "release/**": false }`,
