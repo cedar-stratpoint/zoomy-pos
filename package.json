@@ -7,7 +7,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "build:web": "expo export --platform web && node scripts/patch-pwa.js",
+    "build:web": "expo export --platform web --clear && node scripts/patch-pwa.js",
     "typecheck": "tsc --noEmit",
     "check:pagination": "node scripts/check-pagination.mjs",
     "test": "jest"
