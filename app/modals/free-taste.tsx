@@ -17,6 +17,7 @@ import {
   getActiveProducts, getCategoriesWithSubcategories, decrementStock, incrementStock,
   type Product, type CategoryGroup,
 } from '../../db/products';
+import { currentStockPlace, stockPlaceForSale } from '../../db/location-stock';
 import {
   insertFreeTaste, markFreeTasteSynced, deleteFreeTaste, getRecentFreeTastes,
   getFreeTasteByClientUuid, type FreeTaste,
@@ -71,7 +72,7 @@ export default function FreeTasteModal() {
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      Promise.all([getActiveProducts(), getCategoriesWithSubcategories()]).then(([rows, grps]) => {
+      currentStockPlace().then((place) => Promise.all([getActiveProducts(place), getCategoriesWithSubcategories()])).then(([rows, grps]) => {
         if (cancelled) return;
         setProducts(rows);
         setGroups(grps);
@@ -198,7 +199,7 @@ export default function FreeTasteModal() {
       }
       // Reflect the opened packs on the local stock cache immediately (Coop
       // deducts its own the moment the push lands).
-      await decrementStock(rows.map((r) => ({ productId: r.product_local_id!, quantity: r.qty })));
+      await decrementStock(rows.map((r) => ({ productId: r.product_local_id!, quantity: r.qty })), (await currentStockPlace()) ?? undefined);
       await refreshPendingCount();
 
       showToast({
@@ -251,7 +252,7 @@ export default function FreeTasteModal() {
         // Pending local row: never reached Coop, so just delete + restock locally.
         await deleteFreeTaste(fresh.client_uuid);
         if (fresh.product_local_id != null) {
-          await incrementStock([{ productId: fresh.product_local_id, quantity: fresh.qty }]);
+          await incrementStock([{ productId: fresh.product_local_id, quantity: fresh.qty }], stockPlaceForSale(fresh.event_id));
         }
         await refreshPendingCount();
         setRecents((prev) => prev.filter((r) => r.client_uuid !== fresh.client_uuid));
@@ -291,7 +292,7 @@ export default function FreeTasteModal() {
       // restored the lots at that first void, so restocking again would over-restore
       // this device's local cache.
       if (!res.idempotent && localId != null) {
-        await incrementStock([{ productId: localId, quantity: qty }]);
+        await incrementStock([{ productId: localId, quantity: qty }], stockPlaceForSale(fresh?.event_id ?? row.event_id));
       }
       await refreshPendingCount();
       setRecents((prev) => prev.filter((r) => r.client_uuid !== row.client_uuid));
