@@ -12,6 +12,70 @@ Dates are local working dates (GMT+8). Newest first.
 
 ---
 
+## 2026-12-06 — Every event gets its own stock pool (database, Staging) — `feat(stock)`
+
+Two booths can run on the same day, but stock sat in one shared Event pool, so
+both booths sold from one count. `supabase/per_event_stock_2026-12-06.sql` gives
+each event its own pool and routes every movement to the right one. Applied to
+the **Pro Staging** branch `aufeohbqrxpvylfdvsps` only (recorded as migration
+`per_event_stock`); the app and dashboard changes follow. Scenario test:
+`supabase/tests/per_event_stock_test.sql` (rolls back, 21 checks passed).
+
+**What changed.**
+- One `pos_locations` row per event: code `event-<event_id>`, kind `event`,
+  new `event_id` column. Made for every event at migration and by a trigger on
+  `pos_events` (follows renames). The code is deterministic so the POS can work
+  it out offline.
+- The server picks the pool from the sale's event, so older POS builds sell
+  into the right pool with no update: sales, edits, unvoids and prizes use the
+  order's event pool, or **Office when the sale has no event**. Free tastes use
+  the `event_id` sent, else the only event running that day, else Office.
+- **Changing a sale's event moves its units.** `edit_pos_order` already undid
+  and redrew; it now redraws from the new event's pool. `set_pos_order_event`
+  (dashboard reassign) does the same for live sales; a voided sale only gets the
+  new label.
+- When a pool has no batch for a product, a placeholder batch takes the
+  oversell, so the pool shows **"short N"** (a negative count) instead of the
+  shortfall disappearing.
+- `pos_inventory_event` is now the **total of all event pools**, so the
+  stock-alert email, the digest and old POS builds stay correct.
+  `pos_inventory_by_location` lists active locations only and gains `kind` and
+  `event_id` columns.
+- New `return_event_stock(event_id, to, by)` moves an event's leftovers to Office
+  or another event in one go. Positive counts only; a short count stays for Edit
+  stock.
+- Dashboard stock tools (`add_pos_stock`, `set_product_stock`, `receive_lot`,
+  `transfer_stock`) default to Office. A call naming the retired shared
+  `'event'` goes to the only running event, else it is refused with "Pick which
+  event this stock is for."
+- `set_pos_order_event` and the new helpers are closed to the public key
+  (service role only). Only the dashboard calls them.
+- Cutover: the shared pool's batches moved to the one running event, or Office
+  when none or several are running (on Pro Staging: none, so 890 units went to
+  Office). The shared `event` location is retired (inactive, kind `legacy`) and
+  kept for history. The stock-alert trigger is paused during the cutover so its
+  bookkeeping rows send no emails.
+
+**POS app (same day).** The tiles count the place this device sells from: the
+picked event's own pool, or Office on a day with no event (the idle badge now
+reads "Office stock · Set up event"). While two events wait for a pick, the tiles
+show all events together. Catalog sync also pulls `pos_inventory_by_location`
+into a new local `location_stock` table, so switching events works offline; a
+pull from a database without event pools clears it and the tiles fall back to
+the total. Sales, prizes and free tastes adjust that place locally, prizes on a
+past sale use that sale's place, and free tastes now record and send their
+`event_id`. Edit-sale stays online-only; the server moves the units and the
+catalog re-pulls after the save. Checked on Pro Staging with two overlapping
+TEST events: a product with stock at one event and none at the other reads
+in stock at the first and "No Stock" at the second.
+
+**Decisions (owner, Dec 5 to 6).** Every event always gets its own pool; Event
+in Inventory is their total. An event has ended when it is closed or past its end
+date (Manila). Leftovers wait for a person (Return to Office / Move to event).
+Alerts read the all-events total. The POS keeps selling past 0 and shows the
+shortfall. Build and test on Pro Staging first (apps run locally against it); the
+shared staging sites stay on the old Staging until the Pro cutover.
+
 ## 2026-11-19 — Coop Supabase moves to the Pro projects (in progress) — `fix(alerts)`
 
 The shared Coop Supabase is moving to new Pro-plan projects: Staging

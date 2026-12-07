@@ -1,4 +1,5 @@
 import { getDatabase } from './database';
+import { resolveActiveEvent } from './events';
 
 /**
  * Free taste (opened-stock sampling). A cashier opens sellable stock to let pets
@@ -19,6 +20,8 @@ export type FreeTaste = {
   created_by: string | null;
   device_id: string | null;
   opened_at: string | null;
+  /** The event it was opened at (per-event stock); null = no event picked. */
+  event_id?: string | null;
   /** Set only once pushFreeTaste() confirms Coop has this row; null = not synced. */
   synced_at: string | null;
 };
@@ -35,11 +38,14 @@ export async function insertFreeTaste(data: {
   createdBy?: string | null;
   deviceId?: string | null;
   openedAt?: string | null;
+  /** Defaults to the event this device is selling at (the sticky pick). */
+  eventId?: string | null;
 }): Promise<void> {
   const db = await getDatabase();
   const openedAt = data.openedAt ?? new Date().toISOString();
+  const eventId = data.eventId !== undefined ? data.eventId : await resolveActiveEvent().then((s) => s.event?.event_id ?? null).catch(() => null);
   await db.runAsync(
-    'INSERT INTO free_tastes (client_uuid, batch_id, product_local_id, product_sku, product_name, qty, note, created_by, device_id, opened_at, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)',
+    'INSERT INTO free_tastes (client_uuid, batch_id, product_local_id, product_sku, product_name, qty, note, created_by, device_id, opened_at, event_id, synced_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)',
     [
       data.clientUuid,
       data.batchId ?? null,
@@ -51,6 +57,7 @@ export async function insertFreeTaste(data: {
       data.createdBy ?? null,
       data.deviceId ?? null,
       openedAt,
+      eventId,
     ]
   );
 }
