@@ -12,6 +12,12 @@ Dates are local working dates (GMT+8). Newest first.
 
 ---
 
+## 2026-12-07 — GitLab deploys stop if the Supabase settings are missing — `ci`
+
+The first GitLab staging deploy (job 204070) went live with sync off: the bundle had no Supabase URL. `EXPO_PUBLIC_SUPABASE_URL` was saved in Vercel as a **Sensitive** variable, and Sensitive values are write-only, so `vercel pull` returns them empty (Vercel's own builds could read them; a runner build cannot). Expo inlines `EXPO_PUBLIC_*` at build time, and `lib/supabase.ts` quietly turns sync off when either is missing, so nothing failed.
+- **`.gitlab-ci.yml`**: after `vercel pull`, the deploy fails unless `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY` both have a value. A production build can no longer ship with sync off.
+- **Vercel (zoomy-pos, Preview and Production)**: `EXPO_PUBLIC_SUPABASE_URL` re-added as a normal variable. The URL is not a secret: it ships in every POS bundle.
+
 ## 2026-12-07 — POS builds and deploys from GitLab, not GitHub — `ci`
 
 GitHub is being retired. Until now every POS push deployed twice: Vercel's GitHub integration built our team's `zoomy-pos` project (Product Strategy, Pro; billed build time), and `.github/workflows/deploy.yml` deployed a co-worker's personal Vercel project (which owns `zoomy-pos-staging.vercel.app`). Owner decision: keep our team project only, and deploy only `main` and `staging`.
