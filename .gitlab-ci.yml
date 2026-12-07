@@ -56,6 +56,13 @@ quality:
       # VERCEL_ENV is the environment vercel pull reads (pull has no --prod); DEPLOY_ARGS is the build and
       # deploy target. The build runs vercel.json's buildCommand (npm run build:web: Expo export + PWA patch).
       vercel pull --yes --environment="$VERCEL_ENV" --token "$VERCEL_TOKEN"
+      # Expo inlines EXPO_PUBLIC_* at build time; without them the POS builds fine but never syncs.
+      # Vercel "Sensitive" variables are write-only and come back empty from vercel pull, so keep these
+      # two as normal (non-sensitive) variables. Fail here rather than ship a build with sync off.
+      for key in EXPO_PUBLIC_SUPABASE_URL EXPO_PUBLIC_SUPABASE_ANON_KEY; do
+        grep -qE "^${key}=\"?[^\"[:space:]]" ".vercel/.env.${VERCEL_ENV}.local" \
+          || { echo "$key is empty after vercel pull ($VERCEL_ENV): re-add it in Vercel as a non-sensitive variable"; exit 1; }
+      done
       vercel build --yes $DEPLOY_ARGS --token "$VERCEL_TOKEN"
       url=$(vercel deploy --prebuilt $DEPLOY_ARGS --yes --token "$VERCEL_TOKEN")
       echo "Deployed $url"
