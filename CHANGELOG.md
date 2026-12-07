@@ -76,6 +76,219 @@ Alerts read the all-events total. The POS keeps selling past 0 and shows the
 shortfall. Build and test on Pro Staging first (apps run locally against it); the
 shared staging sites stay on the old Staging until the Pro cutover.
 
+## 2026-11-19 — Coop Supabase moves to the Pro projects (in progress) — `fix(alerts)`
+
+The shared Coop Supabase is moving to new Pro-plan projects: Staging
+`syxwixxzmytvhwhkwdvw` to `aufeohbqrxpvylfdvsps`, Production
+`qkxbwzdxhwcbwgriwipi` to `sdwspafqbalwzwiutrow`. The `stock-alert` and
+`stock-digest` edge functions now treat both staging refs as STAGING, so alert
+emails from the new Staging project still carry the tag.
+
+**Decisions.**
+- **Values change, names don't.** The app keeps `EXPO_PUBLIC_SUPABASE_URL` and
+  `EXPO_PUBLIC_SUPABASE_ANON_KEY`. Only their values move, then the web build is
+  rebuilt, because Expo bakes these in at build time.
+- **Staging first, old projects kept.** The old Staging stays live during the
+  cutover as the rollback. Production moves only after an explicit go-ahead, in a
+  quiet window with every device synced.
+- **No `boxme-sync` edge function or cron on the new projects.** BoxMe rejects
+  Supabase's egress IPs, so the GitHub workflow in `zoomy-observability` is the
+  BoxMe scheduler.
+
+## 2026-11-16 — Haptics only when something happens — `feat`
+
+Native-feel pass 6b, the last item of the POS performance plan. The user's rule:
+haptics only when something actually happens.
+
+- Adds `expo-haptics` (~15.0.8, the SDK 54 version) behind one helper,
+  `utils/haptics.ts` `hapticOutcome('success' | 'warning' | 'error')`, the
+  app's only haptic, using the system notification patterns.
+- **Where it fires:** success when a sale is recorded, when a photo scan's packs
+  go into the cart, and when a void is undone. Warning when a sale is voided.
+  Error when an action is blocked or didn't stick: a tile with no stock left, a
+  product that's already in the cart as a prize, a wrong admin PIN, a listing
+  toggle Coop rejected, and a note that couldn't be saved.
+- **Never on an ordinary tap.** Buttons already give visual feedback on
+  touch-down (6a). The legacy `/modals/scan` screen (no entry point) is left
+  alone.
+- **Platform reach:** on the PWA, expo-haptics uses `navigator.vibrate`, so
+  Android Chrome vibrates and **iOS Safari does nothing** (it has no vibration
+  API). iPhone cashiers get haptics only with a native build, which is parked
+  (plan 6c).
+
+---
+
+## 2026-11-16 — 44pt tap targets and press-down feedback, measured in the PWA — `feat(a11y)`
+
+Native-feel pass 6a. The user's rules: every button reacts when a finger lands,
+and every button is at least 44pt.
+
+- **Finding: `hitSlop` does nothing on the PWA.** react-native-web 0.21's
+  `TouchableOpacity`/`Pressable` ignore it, so the 21 existing `hitSlop`s never
+  enlarged anything for cashiers. Targets had to grow for real.
+- **Measured, not guessed.** `scripts/tap-audit.mjs` (`npm run audit:taps`)
+  opens each screen in headless Chrome at phone and tablet size and probes
+  every button's real tap area with `elementFromPoint`. That catches what a box
+  size can't (clipping by `overflow: hidden` and scroll rows, later siblings
+  painting over an edge). Before: about 30 distinct targets under 44, e.g. the
+  pet chips and pay buttons at 37, subcategory chips at 27, product row
+  edit/delete at 30, switches at 20, "Sync now" at 15, tile −/× at 26 to 28.
+  After: every target reaches 44 except three documented exceptions (below).
+- **Decision (user): mixed fix.** Where there was room, the button grows
+  visibly to 44: product row edit/delete, tablet header icons (42 → 44),
+  Transactions Export and filters, free-taste inputs (42 → 44). Dense
+  controls keep their look and get an invisible 44pt box (`components/HitArea`,
+  a transparent child the touchable owns): category tabs, subcategory chips,
+  pet chips, pay buttons, cart peek, tile −/×, cart and free-taste steppers,
+  the event chip and "Sync now". Pixel diffs against the old build confirm
+  those screens are unchanged, apart from a 1px nudge of the tile × (so the
+  tile's clip doesn't cut its box).
+- **What it took on web:** steppers dropped `overflow: hidden` (the pink + rounds
+  its own corners now); quantity text passes taps through; the prize and
+  remove icons got 10px apart so their boxes don't overlap; tab/chip scroll
+  rows got enough vertical padding to hold the boxes, with a negative margin
+  so the layout doesn't move; and the containers above product lists got
+  `zIndex: 1`, because react-native-web gives every View `z-index: 0` and the
+  list would otherwise take the taps in the overlap.
+- **Switches:** `components/TapSwitch`. On web it draws the system Switch
+  inside a 44pt pressable that owns the tap; on native it's the plain Switch
+  (already about 51x31, keeps thumb dragging). Payment method rows stay as
+  they are: the whole row is the target, and a tap was verified to toggle once.
+- **Press-down feedback:** all 174 `TouchableOpacity`s already dimmed on
+  touch-down. The three real `Pressable` buttons didn't (cart peek, toast
+  dismiss, startup Retry) and now do; the other eight are backdrops, which
+  shouldn't. Actions still fire on release, so scrolling the grid never adds
+  a tile by accident.
+- **Accepted exceptions:** the stack header's back arrow (30, system
+  navigation); payment method switches (row is the target); category tabs
+  measure 43 where a chip row sits right below (the rows' centers are 43.5px
+  apart, so the two boxes share half a pixel).
+- **Plan items 3 and 5 dropped after measuring.** Caching settings and the
+  catalog: the home screen's five focus reads take 0.19 ms at 30 products
+  (0.69 ms at 500), while a catalog cache would need invalidating at 30+ write
+  sites including stock on every sale, risking stale stock at checkout.
+  Image lazy-loading: the grid already virtualizes, tiles already have fixed
+  sizes, and proof photos already load only in the open sale.
+
+---
+
+## 2026-11-15 — Listing toggles and notes update instantly, and undo if Coop says no — `feat`
+
+Third PR of the POS performance plan.
+
+- **Bug fixed: listing toggles could silently undo themselves.** Products →
+  the listed switch (product or bundle) wrote SQLite, then fired the Coop push
+  and ignored the result. If Coop never got it, the screen said "unlisted" but
+  Coop still had it listed, and the next catalog pull quietly flipped it back.
+  Now the switch flips at once, the push is awaited, and on failure the switch
+  and the local row go back with a toast ("Beef Jerky is listed again. Check
+  the connection and try again."). A product with no SKU, or a legacy bundle
+  with no `bundle_uuid`, never syncs, so its toggle always sticks. A second tap
+  while the first is still waiting on Coop is ignored, so two pushes can't race.
+- **Notes (remarks) close instantly.** The sheet used to wait for Coop before
+  closing, which stalls on bazaar Wi-Fi. Now the note shows at once and saves
+  in the background (`utils/save-remarks.ts`). On a sale stored on this device
+  the note is kept even if Coop is unreachable (toast: "Note saved on this
+  device", and the outbox retries it). On a sale that only exists on Coop
+  (made on another device) nothing can retry it, so a failed write puts the
+  old note back and says so.
+- `utils/optimistic.ts` (`runOptimistic`: show → persist → push → undo on
+  failure) is the shared pattern for both toggles.
+- **Decision: order edits and voids stay server-first.** They change money and
+  stock, and Coop recomputes them. Rolling back a wrong total would be worse
+  than a short wait.
+- **Follow-up, not in this PR:** the product form's rename, reprice and emoji
+  pushes are fire-and-forget the same way, so they can be silently undone
+  by the next pull. They need their own pass, since a form save can partly fail.
+
+---
+
+## 2026-11-15 — Batch the N+1 reads and writes — `perf`
+
+Second PR of the POS performance plan. Four places issued one query per row.
+
+- **Sale line items** (`insertTransaction`, `importTransaction`,
+  `replaceLocalTransactionContents`): one multi-row `INSERT` (chunked at 100
+  rows to stay under SQLite's parameter cap) instead of one per line. This runs
+  on every sale. A single statement is atomic, so a sale's items now land all
+  at once. **Decision: no `withTransactionAsync` wrap** (the plan had one). The
+  existing comment holds: on the shared expo-sqlite connection a wrap doesn't
+  isolate concurrent reads. The outbox's 5s age gate stays as the guarantee.
+- **Bundle sync** (`reconcileRemoteBundles`): one read of the local bundles up
+  front instead of a `getBundleByUuid` per remote bundle, and one `DELETE … IN`
+  for bundles Coop dropped. **Bug fixed along the way:** a same-value `UPDATE`
+  still reports a change in SQLite, so every pull counted every bundle as
+  "changed" and reloaded the catalog screen for nothing. The update now only
+  matches rows where a field differs (`IS NOT`, so NULLs compare correctly;
+  checked against real SQLite). `getBundleByUuid` had no other callers and was
+  removed.
+- **Product export** (native + web): one grouped variants query
+  (`getActiveVariantsGroupedByProduct`) instead of one per product. The
+  duplicated `gatherCatalog` from both platform files moved into
+  `utils/export-products-catalog.ts`.
+- **Edit-sale prefill** (`fetchRemoteOrderEntries`): one embedded PostgREST
+  select (`pos_orders` + `pos_order_items`) instead of two round trips over
+  bazaar Wi-Fi. Run against Staging REST with the anon key: same 9 lines back.
+
+Not changed: the outbox still pushes one RPC per sale (deliberate, idempotent
+on `client_uuid`), and catalog sync writes only the products that changed.
+
+---
+
+## 2026-11-15 — Lookup indexes on the local DB and `pos_orders.created_at` — `perf(db)`
+
+First PR of the POS performance plan (indexes → N+1 batching → optimistic
+listing toggles → settings/catalog cache → image tidy → press states, 44pt
+targets, haptics). Until now the local SQLite DB had a single index
+(`products.sku`), so every Transactions load scanned `transactions`, made
+SQLite build a throwaway automatic index on `transaction_items` for the join,
+and sorted the result in a temp B-tree. The same went for client_uuid lookups
+(void, remarks, prune), the product grid, the variant picker, bundle sync
+and prize lookups.
+
+- **Local (`db/schema.ts`, `LOOKUP_INDEXES_SQL`):** seven `CREATE INDEX IF NOT
+  EXISTS` on `transaction_items(transaction_id)`, `transactions(created_at)`,
+  `transactions(client_uuid)` (partial), `product_variants(product_id)`,
+  `products(is_active, name)`, `saved_bundles(bundle_uuid)` (partial) and
+  `order_prizes(order_client_uuid)`. They run after every `ADD COLUMN`, so an
+  upgraded device has each column before it gets indexed. `EXPLAIN QUERY PLAN`
+  against the real schema confirms each query now uses its index, and the
+  history query no longer sorts in a temp B-tree.
+- **Decision: plain, not UNIQUE,** for `client_uuid` and `bundle_uuid`. The
+  indexes are there for lookup speed. A UNIQUE build would fail outright on any
+  device that already has a duplicate, and Coop enforces uniqueness anyway.
+- **Coop Staging:** `pos_orders_created_at_idx` (the Transactions date-window
+  pull filters `created_at` and the unbounded pull sorts `created_at DESC`; it
+  had no index). Applied to Staging only; reviewed SQL in
+  `supabase/pos_orders_created_at_index_2026-11-15.sql` and mirrored in
+  `pos_schema.sql`. **Prod promotion pending.**
+
+---
+
+## 2026-11-05 — Stock emails no longer leak across tenants — `fix(notifications)`
+
+A Goldline/Nichido user (Justin Velez) received the Zoomy "Stock digest" email.
+Cause: the stock digest and immediate stock-alert both mailed *everyone* in
+`pos_dashboard_users` (anyone who has signed into the Coop dashboard). Now that
+the dashboard serves more than one tenant, a user who signs in only to work on
+Goldline was still a dashboard sign-in, so they landed on the Zoomy recipient
+list.
+
+Fix: scope recipients to Zoomy company members. Both edge functions
+(`stock-digest`, `stock-alert`) and the Node fallback
+(`zoomy-observability` `loadRecipients`) now intersect the signed-in dashboard
+users with `company_users` where `company_id = 'zoomy'`, so a user who belongs
+only to another tenant (or is a data-blind `coop_admin`) is filtered out. The
+`EMAIL_TO` env fallback is operator-controlled and still always honored; if the
+membership read hiccups the Zoomy set is empty and we fall back to the env list
+only, rather than risk mailing another tenant. This is the "vice versa" half too:
+when Nichido gets its own notifications they will scope to `company_id='goldline'`
+the same way.
+
+Deploy note: the live senders are the Supabase edge functions fired by pg_cron.
+This code change only takes effect once `stock-digest` and `stock-alert` are
+redeployed to the Staging and Coop prod projects.
+
 ## 2026-11-03 — Picking an event in the picker no longer jumps to the edit form — `fix(events)`
 
 The "Choose event" picker tagged a tap with a hidden side trip: if the chosen event
