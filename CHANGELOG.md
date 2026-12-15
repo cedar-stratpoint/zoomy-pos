@@ -12,6 +12,18 @@ Dates are local working dates (GMT+8). Newest first.
 
 ---
 
+## 2026-12-15 — Per-event stock and the 6:00 AM return are on Coop prod — `feat`
+
+Owner, Dec 15: "Push it now to prod". Applied to Coop prod (`qkxbwzdxhwcbwgriwipi`) in one transaction, after a
+rolled-back dry run on prod: `supabase/per_event_stock_2026-12-06.sql` then `supabase/event_auto_return_2026-12-15.sql`.
+The SQL files here are the staging versions; prod ran them with one change, the cutover target: instead of the D5
+rule (the only running event, else Office) the shared event stock went to **Christmas Market Run 4**
+(`event-ea6988b2-57bc-48d8-8344-ceffa4ab2747`, Dec 17 to Dec 20), owner's call so Syl's setup carries over.
+Result: 781 pieces over 24 products in Christmas Market Run 4 (Cat Grass Cubes short 3, Duck Apple short 1 carried
+over), Modern Pets -- Shang and Dogs of Greenfield at 0, Office unchanged at 428, shared pool retired, 60
+`pool-migration` rows, pg_cron `pos-event-auto-return` at 22:00 UTC. No POS app change: old builds keep working
+(the server picks the pool from the order's event). Dashboard: Coop v1.49.0.
+
 ## 2026-12-07 — Web builds clear the bundler cache — `build`
 
 After the Supabase settings were fixed, the second GitLab staging deploy (job 204084) still shipped the same bundle (`entry-2c660e8d…`) with no Supabase URL. Expo inlines `EXPO_PUBLIC_*` when Metro transforms a file, and Metro keeps its transform cache in the runner's temp folder between jobs, so the Mac reused the first build's output, made without the URL. GitHub's runners started clean every time, which is why this never showed before.
