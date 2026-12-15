@@ -12,6 +12,21 @@ Dates are local working dates (GMT+8). Newest first.
 
 ---
 
+## 2026-12-15 — Ended events send leftover stock back to the Office at 6:00 AM — `feat`
+
+Owner: "make done event stocks automatically move back to Office", with a trail of when each product came back.
+Reverses per-event stock D2 ("nothing moves on its own"). Plan: `../docs/plans/2026-12-15-event-stock-auto-return.md`.
+
+- `supabase/event_auto_return_2026-12-15.sql` (additive): `pos_events.keep_stock` ("Keep at event", default off),
+  `set_pos_event_keep_stock(event_id, keep)` and `pos_auto_return_ended_events(today)` (service role only), and the
+  pg_cron job `pos-event-auto-return` at 22:00 UTC (6:00 AM Manila).
+- Ended = closed, or end date before today (per-event D9). Each ended, not-kept event's positive leftovers go back
+  through the existing `return_event_stock`, by "Coop (automatic)"; short products stay short (D10). The movements
+  (transfer-out / transfer-in, one transfer_id) are the trail; no new table.
+- `upsert_pos_event` never touches `keep_stock`, so a POS edit of an event keeps the choice. No app change.
+- Applied Dec 15 to old Staging (`syxwixxzmytvhwhkwdvw`) and Pro Staging (`aufeohbqrxpvylfdvsps`); scenario test
+  `supabase/tests/event_auto_return_test.sql` green (rolled back). Prod not authorized.
+
 ## 2026-12-07 — Web builds clear the bundler cache — `build`
 
 After the Supabase settings were fixed, the second GitLab staging deploy (job 204084) still shipped the same bundle (`entry-2c660e8d…`) with no Supabase URL. Expo inlines `EXPO_PUBLIC_*` when Metro transforms a file, and Metro keeps its transform cache in the runner's temp folder between jobs, so the Mac reused the first build's output, made without the URL. GitHub's runners started clean every time, which is why this never showed before.
